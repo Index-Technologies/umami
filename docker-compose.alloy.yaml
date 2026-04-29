@@ -1,0 +1,55 @@
+services:
+  db:
+    image: postgres:15-alpine
+    network_mode: host
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: umami
+    volumes:
+      - umami-db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  umami:
+    image: node:22-bookworm
+    working_dir: /workspace
+    network_mode: host
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://umami:umami@127.0.0.1:5432/umami
+      APP_SECRET: alloy-dev-secret-change-me
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: --max-old-space-size=4096
+    volumes:
+      - .:/workspace
+      - umami-node-modules:/workspace/node_modules
+      - umami-pnpm-store:/root/.local/share/pnpm/store
+    restart: unless-stopped
+    command:
+      - bash
+      - -lc
+      - |
+        set -e
+        corepack enable
+        corepack prepare pnpm@latest --activate
+        if [ ! -d node_modules/next ]; then
+          pnpm install --frozen-lockfile --prefer-offline
+        fi
+        pnpm exec prisma generate
+        node scripts/build-prisma-client.js
+        pnpm exec prisma migrate deploy
+        exec pnpm dev
+
+volumes:
+  umami-db-data:
+  umami-node-modules:
+  umami-pnpm-store:
