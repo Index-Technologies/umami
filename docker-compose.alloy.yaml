@@ -1,0 +1,57 @@
+services:
+  db:
+    image: postgres:15-alpine
+    network_mode: host
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: umami
+      PGPORT: "5432"
+    volumes:
+      - umami-db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami -h 127.0.0.1 -p 5432"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  umami:
+    image: node:22-bookworm
+    working_dir: /workspace
+    network_mode: host
+    environment:
+      DATABASE_URL: "postgresql://umami:umami@127.0.0.1:5432/umami"
+      APP_SECRET: "alloy-dev-secret-change-me"
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      NEXT_TELEMETRY_DISABLED: "1"
+      SKIP_BUILD_GEO: "1"
+      DISABLE_TELEMETRY: "1"
+    volumes:
+      - .:/workspace
+      - umami-node-modules:/workspace/node_modules
+    depends_on:
+      db:
+        condition: service_healthy
+    command:
+      - bash
+      - -lc
+      - |
+        set -e
+        corepack enable
+        corepack prepare pnpm@latest --activate
+        echo "==> Installing dependencies (this can take a couple of minutes on first boot)"
+        pnpm install --frozen-lockfile --prefer-offline
+        echo "==> Generating Prisma client"
+        pnpm run build-db-client
+        echo "==> Waiting for Postgres on 127.0.0.1:5432"
+        until node -e "require('net').createConnection(5432,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))" 2>/dev/null; do sleep 1; done
+        echo "==> Applying database migrations"
+        SKIP_DB_CHECK=1 pnpm exec prisma migrate deploy
+        echo "==> Starting Next.js dev server on 0.0.0.0:3000"
+        exec pnpm run dev
+
+volumes:
+  umami-db-data:
+  umami-node-modules:
